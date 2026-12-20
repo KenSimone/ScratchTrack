@@ -1,4 +1,4 @@
-This is a YNAB replacement I whipped up an eternity ago. 
+This is an envelope budgeting app I whipped up an eternity ago when YNAB went subscription/cloud.
 
 Every now and then I try other options. 
 
@@ -13,6 +13,7 @@ Pros:
 * No adds. No telemetry. 
 * It's fast.
 * It's Free.
+* Cloud-free. All local.
 
 Cons:
 * Windows only
@@ -20,6 +21,7 @@ Cons:
 * No cloud sync. Throw ScratchTrack.exe into a dropbox folder. There's your cloud sync. The data file is saved next to the exe.
 * The importer is a limited. It works with the QIF exported from Chase bank.
 * Reporting is dubious
+* It looks like your grandpa's Windows app, because 1990 was when I last did GUI stuff professionally (shout out Micrografx).
 
 Build with VS2022
 
