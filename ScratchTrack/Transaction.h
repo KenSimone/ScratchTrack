@@ -56,7 +56,7 @@ public:
 	SYSTEMTIME getTimestamp() { return _timestamp; }
 	void getLocalTimeStamp(std::wstring& result)
 	{
-		// KS - Don't translate dates since we save in XLSX now. 
+		// Dates are stored in local time in the XML file.
 		//SYSTEMTIME localTime = { 0 };
 		//SystemTimeToTzSpecificLocalTime(NULL, &_timestamp, &localTime);
 

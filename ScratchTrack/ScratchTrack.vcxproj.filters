@@ -105,9 +105,6 @@
     <ClInclude Include="ImportMapDlg.h">
       <Filter>Header Files\Dialogs</Filter>
     </ClInclude>
-    <ClInclude Include="ExcelSerializer.h">
-      <Filter>Header Files\Utility</Filter>
-    </ClInclude>
     <ClInclude Include="FundEnvelopesDlg.h">
       <Filter>Header Files\Dialogs</Filter>
     </ClInclude>
@@ -181,9 +178,6 @@
     </ClCompile>
     <ClCompile Include="ImportMapDlg.cpp">
       <Filter>Source Files\Dialogs</Filter>
-    </ClCompile>
-    <ClCompile Include="ExcelSerializer.cpp">
-      <Filter>Source Files\Utility</Filter>
     </ClCompile>
     <ClCompile Include="EnvelopeDlg.cpp">
       <Filter>Source Files\Dialogs</Filter>

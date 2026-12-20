@@ -14,7 +14,6 @@
 #include "AccountListViewUtils.h"
 #include "Version.h"
 #include "TransactionImporter.h"
-#include "ExcelSerializer.h"
 
 // Dialogs
 #include "TransactionFilterDlg.h"
@@ -313,16 +312,10 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
    // Populate data (load or create new)
    DWORD dwAttribs = ::GetFileAttributesA(Utils::getPersistFile());
    bool haveXml = dwAttribs != INVALID_FILE_ATTRIBUTES;
-
-   dwAttribs = ::GetFileAttributesA(Utils::getPersistFileXlsx());
-   bool haveXls = dwAttribs != INVALID_FILE_ATTRIBUTES;
-   std::vector<AccountBase*> topLevelItems, topLevelItems2;
+   std::vector<AccountBase*> topLevelItems;
 
    int deserializeResult = ERROR_FILE_NOT_FOUND;
-   if (haveXls) {
-       deserializeResult = ExcelSerializer::deserialize(Utils::getPersistFileXlsx(), topLevelItems);
-   }
-   else if (haveXml) {
+   if (haveXml) {
        deserializeResult = deserialize(Utils::getPersistFile(), topLevelItems);
    }
 
@@ -1815,13 +1808,11 @@ int serializeState()
     }
 
 
-    //serialize(topItems, Utils::getPersistFile());
-    int ret = ExcelSerializer::serialize(Utils::getPersistFileXlsx(), topItems);
+    int ret = serialize(topItems, Utils::getPersistFile());
     if (ret != ERROR_SUCCESS)
     {
-        const char* msg = ExcelSerializer::libxslErrorToText(ret);
         wchar_t szMessage[1024] = { 0 };
-        swprintf(szMessage, 1024, L"Failed to save budget [%hs] [%hs]!", Utils::getPersistFileXlsx(), msg);
+        swprintf(szMessage, 1024, L"Failed to save budget [%hs] (error %d)!", Utils::getPersistFile(), ret);
         MessageBox(g_hTopWindow, szMessage, L"Error saving", MB_ICONWARNING);
     }
 

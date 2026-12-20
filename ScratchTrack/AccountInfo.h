@@ -316,7 +316,8 @@ class AccountEnvelope : public AccountBase
 {
 public:
 	AccountEnvelope() : AccountBase(ENVELOPE), _pDefaultTransactionPayFromAccount(nullptr), _defaultTransactionAmount(0),
-		_isExpense(true), _isVirtualAccount(false), _pDefaultTransactionPayToAccount(nullptr), _savingsGoal(0)
+		_isExpense(true), _isVirtualAccount(false), _pDefaultTransactionPayToAccount(nullptr), _savingsGoal(0),
+		_pendingDefaultPayFromAccountId(ACCOUNT_ID_INVALID), _pendingDefaultPayToAccountId(ACCOUNT_ID_INVALID)
 	{
 		GetLocalTime(&_createdDate);
 	}
@@ -358,6 +359,7 @@ public:
 
 	virtual int initItemFromXmlElement(tinyxml2::XMLElement* pAccount);
 	virtual int serialize(tinyxml2::XMLElement* pParent, tinyxml2::XMLElement** ppSerializedElement);
+	void resolveDefaultAccounts();
 
 	static AccountEnvelope* getOrCreateCCEnvelope();
 
@@ -367,6 +369,8 @@ protected:
 	std::wstring _defaultTransactionPayee;
 	Account* _pDefaultTransactionPayFromAccount;
 	Account* _pDefaultTransactionPayToAccount;
+	unsigned int _pendingDefaultPayFromAccountId;
+	unsigned int _pendingDefaultPayToAccountId;
 	int _defaultTransactionAmount;
 	bool _isExpense;
 	bool _isVirtualAccount;
@@ -376,3 +380,4 @@ protected:
 
 int serialize(std::vector<AccountBase*>& topLevelItems, const char* szFilename);
 int deserialize(const char* szFilename, std::vector<AccountBase*>& topLevelItems);
+void doSerializeFixups();

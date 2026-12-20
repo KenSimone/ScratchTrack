@@ -26,6 +26,8 @@ public:
 	static unsigned int daysDiff(const SYSTEMTIME& t1, const SYSTEMTIME& t2);
 	static void subtractDays(SYSTEMTIME& timeDate, int daysToSubtract);
 	static std::wstring formatDate(SYSTEMTIME ts, DWORD dwFlags = DATE_SHORTDATE); // For flags, see https://learn.microsoft.com/en-us/windows/win32/api/datetimeapi/nf-datetimeapi-getdateformatex
+	static std::string serializeTimestamp(const SYSTEMTIME& ts);
+	static bool deserializeTimestamp(const char* szTimestamp, SYSTEMTIME& ts);
 
 	// -1 a < b, 0 if a == b, 1 if a > b
 	static int compareDates(SYSTEMTIME a, SYSTEMTIME b);
@@ -34,7 +36,6 @@ public:
 	static std::wstring penniesToDollarsString(int money, bool formatted = true);
 	static int dollarsStringToPennies(const char* szCurrency);
 	static int dollarsStringToPennies(const wchar_t* szCurrency);
-	static int excelMoneyToPennies(double money); // Float is trouble, due to rounding. Avoid as much as possible
 
 // GUI stuff
 	static bool populatePayeeCombo(HWND hParent, int resourceId, const wchar_t* szDefaultPayee = nullptr);
@@ -55,7 +56,6 @@ public:
 // File stuff
 	static void monitorDataFileForChanges(bool stop); // Watch for external file modification, exit if it happens
 	static const char* getPersistFile(); // Gets the name of our data file
-	static const char* getPersistFileXlsx(); // Gets the name of our data file
 	static void doBackups(); // ScratchTrack has rolling backup files (.xml, .xml.1, .xml2 and so on). This does the file roll
 
 // GDI stuff

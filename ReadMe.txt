@@ -9,7 +9,7 @@ I still use this daily but I've mostly stopped working on the code. Feel free to
 Pros:
 
 * Straight Win32 C++. Totally self contained. A single EXE is all you need. 
-* The native file format is xlsx, and I spent a fair bit of time making the xlsx look good and work well. 
+* The native file format is XML.
 * No adds. No telemetry. 
 * It's fast.
 * It's Free.
@@ -25,4 +25,4 @@ Build with VS2022
 
 Here's your documentation: https://youtu.be/UiiUf94v070?si=jQ4zf5lgE8r25imJ
 
-Third party libraries are OpenXSLX and zlib
+Third party library is TinyXml2

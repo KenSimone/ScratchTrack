@@ -3,7 +3,6 @@
 #include "Utils.h"
 #include "Version.h"
 #include "TransactionImporter.h"
-#include "ExcelSerializer.h"
 #include <limits.h>
 
 std::map<unsigned int, AccountBase*> _idToItem;
@@ -82,13 +81,13 @@ int AccountBase::serialize(tinyxml2::XMLElement* pParent, tinyxml2::XMLElement**
 
 int serialize(std::vector<AccountBase*>& topLevelItems, const char* szFilename)
 {
-	tinyxml2::XMLDocument* pDoc = new tinyxml2::XMLDocument;
-	tinyxml2::XMLElement* pRoot = pDoc->NewElement("root");
-	tinyxml2::XMLElement* pSettings = pDoc->NewElement("settings");
-	tinyxml2::XMLElement* pAccounts = pDoc->NewElement("accounts");
-	tinyxml2::XMLElement* pTransactions = pDoc->NewElement("transactions");
+	tinyxml2::XMLDocument doc;
+	tinyxml2::XMLElement* pRoot = doc.NewElement("root");
+	tinyxml2::XMLElement* pSettings = doc.NewElement("settings");
+	tinyxml2::XMLElement* pAccounts = doc.NewElement("accounts");
+	tinyxml2::XMLElement* pTransactions = doc.NewElement("transactions");
 
-	pDoc->InsertFirstChild(pRoot);
+	doc.InsertFirstChild(pRoot);
 	pRoot->InsertFirstChild(pAccounts);
 	pRoot->InsertFirstChild(pTransactions);
 	pRoot->InsertFirstChild(pSettings);
@@ -108,9 +107,25 @@ int serialize(std::vector<AccountBase*>& topLevelItems, const char* szFilename)
 		Transactions[i]->serialize(pTransactions);
 	}
 
+	std::string tempFilename(szFilename);
+	tempFilename += ".tmp";
+
 	Utils::doBackups();
 	Utils::monitorDataFileForChanges(true);
-	pDoc->SaveFile(szFilename);
+	tinyxml2::XMLError saveErr = doc.SaveFile(tempFilename.c_str());
+	if (saveErr == tinyxml2::XML_SUCCESS) {
+		if (!MoveFileExA(tempFilename.c_str(), szFilename, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+			DWORD moveErr = GetLastError();
+			DeleteFileA(tempFilename.c_str());
+			Utils::monitorDataFileForChanges(false);
+			return (int)moveErr;
+		}
+	}
+	else {
+		DeleteFileA(tempFilename.c_str());
+		Utils::monitorDataFileForChanges(false);
+		return (int)saveErr;
+	}
 	Utils::monitorDataFileForChanges(false);
 
 	return ERROR_SUCCESS;
@@ -129,10 +144,12 @@ int AccountBase::initItemFromXmlElement(tinyxml2::XMLElement* pAccount)
 	pAccount->QueryBoolAttribute("readOnly", &readOnly);
 
 
-	const char* szName;
+	const char* szName = nullptr;
 	pAccount->QueryStringAttribute("name", &szName);
 	wchar_t szNameW[1024] = { 0 };
-	MultiByteToWideChar(CP_UTF8, 0, szName, -1, szNameW, 1024);
+	if (szName) {
+		MultiByteToWideChar(CP_UTF8, 0, szName, -1, szNameW, 1024);
+	}
 
 	setName(szNameW);
 	addBalance(balance);
@@ -208,7 +225,16 @@ int deserialize(const char* szFilename, std::vector<AccountBase*>& topLevelItems
 
 	AccountBase::stopDeserialize();
 
-	ExcelSerializer::doSerializeFixups();
+	// Second pass so envelopes can resolve default pay-from / pay-to accounts regardless of XML order
+	auto envelopes = AccountBase::getAllAccountsOfType(AccountBase::ENVELOPE);
+	for (size_t i = 0; i < envelopes.size(); i++) {
+		AccountEnvelope* pEnvelope = dynamic_cast<AccountEnvelope*>(envelopes[i]);
+		if (pEnvelope) {
+			pEnvelope->resolveDefaultAccounts();
+		}
+	}
+
+	doSerializeFixups();
 
 	return ERROR_SUCCESS;
 }
@@ -320,32 +346,53 @@ int AccountEnvelope::initItemFromXmlElement(tinyxml2::XMLElement* pAccount)
 {
 	AccountBase::initItemFromXmlElement(pAccount);
 
-	unsigned int accountId = ACCOUNT_ID_INVALID, payToAccountId = ACCOUNT_ID_INVALID;
+	_pendingDefaultPayFromAccountId = ACCOUNT_ID_INVALID;
+	_pendingDefaultPayToAccountId = ACCOUNT_ID_INVALID;
 
-	pAccount->QueryUnsignedAttribute("defaultPayFromAccount", &accountId);
-	pAccount->QueryUnsignedAttribute("defaultPayToAccount", &payToAccountId);
+	pAccount->QueryUnsignedAttribute("defaultPayFromAccount", &_pendingDefaultPayFromAccountId);
+	pAccount->QueryUnsignedAttribute("defaultPayToAccount", &_pendingDefaultPayToAccountId);
 	pAccount->QueryIntAttribute("defaultAmount", &_defaultTransactionAmount);
 	pAccount->QueryBoolAttribute("isExpense", &_isExpense);
 	pAccount->QueryBoolAttribute("virtualAccount", &_isVirtualAccount);
+	pAccount->QueryIntAttribute("savingsGoal", &_savingsGoal);
 
-	AccountBase* pDefAcct = AccountBase::lookupById(accountId);
-	if (pDefAcct && pDefAcct->getType() == ACCOUNT) {
-		setDefaultTransactionPayFromAccount((Account*)pDefAcct);
+	const char* szCreatedDate = nullptr;
+	pAccount->QueryStringAttribute("createdDate", &szCreatedDate);
+	if (szCreatedDate) {
+		SYSTEMTIME ts = { 0 };
+		if (Utils::deserializeTimestamp(szCreatedDate, ts)) {
+			_createdDate = ts;
+		}
 	}
 
-	AccountBase* pDefAcctTo = AccountBase::lookupById(payToAccountId);
-	if (pDefAcctTo && pDefAcctTo->getType() == ACCOUNT) {
-		setDefaultTransactionPayToAccount((Account*)pDefAcctTo);
-	}
-
-
-	const char* szName;
+	const char* szName = nullptr;
 	pAccount->QueryStringAttribute("defaultPayee", &szName);
 	wchar_t szNameW[1024] = { 0 };
-	MultiByteToWideChar(CP_UTF8, 0, szName, -1, szNameW, 1024);
+	if (szName) {
+		MultiByteToWideChar(CP_UTF8, 0, szName, -1, szNameW, 1024);
+	}
 	
 	_defaultTransactionPayee = szNameW;
 	return ERROR_SUCCESS;
+}
+
+void AccountEnvelope::resolveDefaultAccounts()
+{
+	if (_pendingDefaultPayFromAccountId != ACCOUNT_ID_INVALID) {
+		AccountBase* pDefAcct = AccountBase::lookupById(_pendingDefaultPayFromAccountId);
+		if (pDefAcct && pDefAcct->getType() == ACCOUNT) {
+			setDefaultTransactionPayFromAccount((Account*)pDefAcct);
+		}
+		_pendingDefaultPayFromAccountId = ACCOUNT_ID_INVALID;
+	}
+
+	if (_pendingDefaultPayToAccountId != ACCOUNT_ID_INVALID) {
+		AccountBase* pDefAcctTo = AccountBase::lookupById(_pendingDefaultPayToAccountId);
+		if (pDefAcctTo && pDefAcctTo->getType() == ACCOUNT) {
+			setDefaultTransactionPayToAccount((Account*)pDefAcctTo);
+		}
+		_pendingDefaultPayToAccountId = ACCOUNT_ID_INVALID;
+	}
 }
 
 int AccountEnvelope::serialize(tinyxml2::XMLElement* pParent, tinyxml2::XMLElement** ppSerializedElement)
@@ -366,6 +413,8 @@ int AccountEnvelope::serialize(tinyxml2::XMLElement* pParent, tinyxml2::XMLEleme
 	pNewElement->SetAttribute("defaultAmount", _defaultTransactionAmount);
 	pNewElement->SetAttribute("isExpense", _isExpense);
 	pNewElement->SetAttribute("virtualAccount", _isVirtualAccount);
+	pNewElement->SetAttribute("savingsGoal", _savingsGoal);
+	pNewElement->SetAttribute("createdDate", Utils::serializeTimestamp(_createdDate).c_str());
 	if (_pDefaultTransactionPayFromAccount) {
 		pNewElement->SetAttribute("defaultPayFromAccount", _pDefaultTransactionPayFromAccount->getId());
 	}
@@ -389,6 +438,15 @@ int Account::initItemFromXmlElement(tinyxml2::XMLElement* pAccount)
 		_isCCAccount = true;
 	}
 
+	const char* szLastImportDate = nullptr;
+	pAccount->QueryStringAttribute("lastImportDate", &szLastImportDate);
+	if (szLastImportDate) {
+		SYSTEMTIME ts = { 0 };
+		if (Utils::deserializeTimestamp(szLastImportDate, ts)) {
+			_lastImportDate = ts;
+		}
+	}
+
 	return ERROR_SUCCESS;
 }
 
@@ -405,6 +463,7 @@ int Account::serialize(tinyxml2::XMLElement* pParent, tinyxml2::XMLElement** ppS
 	// Add our own attributes
 	pNewElement->SetAttribute("getContributesToBudget", _isBudgeted);
 	pNewElement->SetAttribute("isCCAccount", _isCCAccount);
+	pNewElement->SetAttribute("lastImportDate", Utils::serializeTimestamp(_lastImportDate).c_str());
 	return ERROR_SUCCESS;
 }
 
@@ -545,4 +604,23 @@ void AccountBase::stopDeserialize()
 	}
 
 	calcNextAccountId();
+}
+
+void doSerializeFixups()
+{
+	auto envelopes = AccountBase::getAllAccountsOfType(AccountBase::ENVELOPE);
+	auto transactions = Transaction::getAllTransactions();
+	for (size_t i = 0; i < envelopes.size(); i++) {
+		AccountEnvelope* pEnvelope = (AccountEnvelope*)envelopes[i];
+		SYSTEMTIME createdDate = pEnvelope->getCreatedDate();
+
+		for (size_t j = 0; j < transactions.size(); j++) {
+			if (transactions[j]->getEnvelopeId() == pEnvelope->getId()) {
+				if (Utils::compareDates(createdDate, transactions[j]->getTimestamp()) > 0) {
+					pEnvelope->setCreatedDate(transactions[j]->getTimestamp());
+					createdDate = pEnvelope->getCreatedDate();
+				}
+			}
+		}
+	}
 }

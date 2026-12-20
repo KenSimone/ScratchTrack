@@ -140,11 +140,11 @@ int TransactionImporter::deserialize(tinyxml2::XMLElement* pSettings)
 		tinyxml2::XMLElement* pMapping = pPayeeMap ? pPayeeMap->FirstChildElement("payeeMapping") : nullptr;
 		while (pMapping)
 		{
-			const char* pFrom, * pTo;
+			const char* pFrom = nullptr, * pTo = nullptr;
 			pMapping->QueryStringAttribute("from", &pFrom);
 			pMapping->QueryStringAttribute("to", &pTo);
 
-			unsigned int catId = 0;
+			unsigned int catId = ACCOUNT_ID_INVALID;
 			pMapping->QueryUnsignedAttribute("envelopeId", &catId);
 
 			if (pFrom && pTo) {

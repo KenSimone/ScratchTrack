@@ -191,23 +191,6 @@ bool Utils::searchText(const wchar_t* szString, const wchar_t* szSearchText)
 	return found;
 }
 
-int Utils::excelMoneyToPennies(double money) // Float is trouble, due to rounding. Avoid as much as possible
-{
-	// The first rule of float is DO NO MATH with floats. Get it to string asap
-	wchar_t szBuff[1024] = { 0 };
-	swprintf(szBuff, 1024, L"%f", money);
-
-	// Now find the decimal and kill after two places
-	int ret = 0;
-	wchar_t* szDecimalSpot = wcsrchr(szBuff, L'.');
-	if (szDecimalSpot && szDecimalSpot+3 < szBuff+1024) {
-		*(szDecimalSpot + 3) = 0;
-	}
-
-	return dollarsStringToPennies(szBuff);
-	
-}
-
 std::wstring Utils::penniesToDollarsString(int money, bool formatted /*= true*/)
 {
 	// Remember if we're negative, and then flip to positive for easier math
@@ -600,7 +583,7 @@ unsigned __stdcall Utils::monitorFileChangeThreadFunc(void* parg)
 	static const int WAIT_FILE_CHANGE = 0;
 	static const int WAIT_ABORT = 1;
 
-	const char* szPersistFile = getPersistFileXlsx();
+	const char* szPersistFile = getPersistFile();
 
 	char szPersistPath[MAX_PATH] = { 0 };
 	strcpy_s(szPersistPath, szPersistFile);
@@ -698,19 +681,6 @@ void Utils::monitorDataFileForChanges(bool stop)
 
 }
 
-const char* Utils::getPersistFileXlsx()
-{
-	static char szBuff[1024] = { 0 };
-	GetModuleFileNameA(NULL, szBuff, 1024);
-
-	char* slashSpot = strrchr(szBuff, '.');
-	*slashSpot = 0;
-
-	strcat_s(szBuff, 1024, ".xlsx");
-
-	return szBuff;
-}
-
 const char* Utils::getPersistFile()
 {
 	static char szBuff[1024] = { 0 };
@@ -740,7 +710,7 @@ void Utils::doBackups()
 	// rename 1->2
 	// copy current -> 1 (save op will overwrite)
 
-	const char* szPersistFile = getPersistFileXlsx();
+	const char* szPersistFile = getPersistFile();
 	char szPersistPath[MAX_PATH] = { 0 };
 	strcpy_s(szPersistPath, szPersistFile);
 	char* pSlashSpot = strrchr(szPersistPath, '\\');
@@ -812,6 +782,56 @@ std::wstring Utils::formatDate(SYSTEMTIME ts, DWORD dwFlags /*= DATE_SHORTDATE*/
 
 	std::wstring ret(szBuff);
 	return ret;
+}
+
+std::string Utils::serializeTimestamp(const SYSTEMTIME& ts)
+{
+	char szTimestamp[64] = { 0 };
+	snprintf(szTimestamp, sizeof(szTimestamp), "%02d-%02d-%04d %02d:%02d:%02d",
+		ts.wMonth, ts.wDay, ts.wYear, ts.wHour, ts.wMinute, ts.wSecond);
+	return std::string(szTimestamp);
+}
+
+bool Utils::deserializeTimestamp(const char* szTimestamp, SYSTEMTIME& ts)
+{
+	if (!szTimestamp || !*szTimestamp) {
+		return false;
+	}
+
+	SYSTEMTIME parsed = { 0 };
+	parsed.wMonth = (WORD)atoi(szTimestamp);
+
+	const char* p = strchr(szTimestamp, '-');
+	if (!p) {
+		return false;
+	}
+	parsed.wDay = (WORD)atoi(++p);
+
+	p = strchr(p, '-');
+	if (!p) {
+		return false;
+	}
+	parsed.wYear = (WORD)atoi(++p);
+
+	if (parsed.wYear == 0 || parsed.wMonth < 1 || parsed.wMonth > 12 || parsed.wDay < 1 || parsed.wDay > 31) {
+		return false;
+	}
+
+	p = strchr(p, ' ');
+	if (p) {
+		parsed.wHour = (WORD)atoi(++p);
+		p = strchr(p, ':');
+		if (p) {
+			parsed.wMinute = (WORD)atoi(++p);
+			p = strchr(p, ':');
+			if (p) {
+				parsed.wSecond = (WORD)atoi(++p);
+			}
+		}
+	}
+
+	ts = parsed;
+	return true;
 }
 
 void Utils::subtractDays(SYSTEMTIME& timeDate, int daysToSubtract)

@@ -2,7 +2,6 @@
 #include "AccountInfo.h"
 #include "Transaction.h"
 #include "TransactionImporter.h"
-#include "ExcelSerializer.h"
 #include "Utils.h"
 #include <vector>
 
@@ -44,13 +43,9 @@ void doCreateAccounts()
 	pAccount3->addBalance(300);
 }
 
-int doSerializeAccounts(bool xlslx)
+int doSerializeAccounts()
 {
 	std::vector<AccountBase*> accounts = AccountBase::getAllAccountsOfType(AccountBase::ACCOUNT);
-	if (xlslx) {
-		return ExcelSerializer::serialize("test.xlsx", accounts);
-	}
-
 	return serialize(accounts, "test.xml");
 }
 
@@ -87,14 +82,12 @@ TEST(TestAccounts, TestSerializeAccount) {
 	EXPECT_EQ(3, accounts.size());
 
 	// Test serialize
-	EXPECT_EQ(ERROR_SUCCESS, doSerializeAccounts(false));
-	EXPECT_EQ(ERROR_SUCCESS, doSerializeAccounts(true));
+	EXPECT_EQ(ERROR_SUCCESS, doSerializeAccounts());
 
 	deleteAllAccounts();
 }
 
-void doDeserializeTest(bool xlsx)
-{
+TEST(TestAccounts, TestDeserializeAccounts) {
 	// Test deserialize
 	deleteAllAccounts();
 	std::vector<AccountBase*> accounts = AccountBase::getAllAccountsOfType(AccountBase::ACCOUNT);
@@ -110,18 +103,13 @@ void doDeserializeTest(bool xlsx)
 
 	EXPECT_EQ(3, accountIds.size());
 
-	EXPECT_EQ(ERROR_SUCCESS, doSerializeAccounts(xlsx));
+	EXPECT_EQ(ERROR_SUCCESS, doSerializeAccounts());
 	deleteAllAccounts();
 
 	accounts = AccountBase::getAllAccountsOfType(AccountBase::ACCOUNT);
 	EXPECT_TRUE(accounts.empty());
 
-	if (xlsx) {
-		EXPECT_EQ(ERROR_SUCCESS, ExcelSerializer::deserialize("test.xlsx", accounts));
-	}
-	else {
-		EXPECT_EQ(ERROR_SUCCESS, deserialize("test.xml", accounts));
-	}
+	EXPECT_EQ(ERROR_SUCCESS, deserialize("test.xml", accounts));
 	accounts = AccountBase::getAllAccountsOfType(AccountBase::ACCOUNT);
 	EXPECT_EQ(3, accounts.size());
 
@@ -149,11 +137,6 @@ void doDeserializeTest(bool xlsx)
 
 	accounts = AccountBase::getAllAccountsOfType(AccountBase::ACCOUNT);
 	EXPECT_TRUE(accounts.empty());
-}
-
-TEST(TestAccounts, TestDeserializeAccounts) {
-	doDeserializeTest(true);
-	doDeserializeTest(false);
 }
 
 TEST(TestAccounts, TestDeposit) {
@@ -420,6 +403,179 @@ TEST(TestReportig, TestDailySpend) {
 	EXPECT_EQ(averageMonthly, 0);
 }
 
+
+extern std::vector<Transaction*> _Transactions;
+
+static void clearTransactionsAndMappings()
+{
+	for (Transaction* pTrans : _Transactions) {
+		delete pTrans;
+	}
+	_Transactions.clear();
+
+	std::vector<std::wstring> keys;
+	for (const auto& entry : g_transactionImporter.map()) {
+		keys.push_back(entry.first);
+	}
+	for (const auto& key : keys) {
+		g_transactionImporter.deleteMapping(key.c_str());
+	}
+}
+
+TEST(TestSerialization, TestXmlRoundTripFull) {
+	deleteAllAccounts();
+	clearTransactionsAndMappings();
+
+	Account* pChecking = new Account;
+	pChecking->setName(L"Checking");
+	pChecking->addBalance(123456);
+	pChecking->setContributesToBudget(true);
+	pChecking->setHidden(false);
+	SYSTEMTIME lastImport = { 0 };
+	lastImport.wYear = 2026;
+	lastImport.wMonth = 9;
+	lastImport.wDay = 15;
+	lastImport.wHour = 10;
+	lastImport.wMinute = 30;
+	lastImport.wSecond = 45;
+	pChecking->setLastImportDate(lastImport);
+
+	Account* pCard = new Account;
+	pCard->setName(L"Visa");
+	pCard->addBalance(-2500);
+	pCard->setIsCCAccount(true);
+	pCard->setContributesToBudget(false);
+	pCard->setHidden(true);
+
+	AccountGroup* pGroup = new AccountGroup;
+	pGroup->setName(L"Monthly");
+	pGroup->setExpenseLimit(50000);
+	pGroup->setReadOnly(true);
+
+	AccountEnvelope* pEnv = new AccountEnvelope;
+	pEnv->setName(L"Groceries");
+	pEnv->addBalance(40000);
+	pEnv->setBudgeted(60000);
+	pEnv->setSavingsGoal(100000);
+	pEnv->setDefaultTransactionPayee(L"HEB");
+	pEnv->setDefaultTransactionAmount(-12500);
+	pEnv->setDefaultTransactionPayFromAccount(pChecking);
+	pEnv->setDefaultTransactionPayToAccount(pCard);
+	pEnv->setIsExpense(true);
+	pEnv->setIsVirtualAccount(true);
+	SYSTEMTIME created = { 0 };
+	created.wYear = 2025;
+	created.wMonth = 3;
+	created.wDay = 1;
+	created.wHour = 8;
+	created.wMinute = 15;
+	created.wSecond = 0;
+	pEnv->setCreatedDate(created);
+	pGroup->addChild(pEnv);
+
+	AccountEnvelope* pCCEnv = AccountEnvelope::getOrCreateCCEnvelope();
+	pCCEnv->setName(L"Pay CC");
+	pCCEnv->addBalance(2500);
+	pGroup->addChild(pCCEnv);
+
+	// Place group BEFORE accounts to verify two-pass default account resolution
+	std::vector<AccountBase*> topItems = { pGroup, pChecking, pCard };
+
+	SYSTEMTIME tNewer = { 0 };
+	tNewer.wYear = 2026;
+	tNewer.wMonth = 10;
+	tNewer.wDay = 20;
+	tNewer.wHour = 14;
+	tNewer.wMinute = 5;
+	tNewer.wSecond = 9;
+	Transaction::addTransaction(Transaction::EXPENSE, -4567, pChecking->getId(), ACCOUNT_ID_INVALID, pEnv->getId(), L"HEB", L"Weekly shop", &tNewer);
+
+	SYSTEMTIME tOlder = { 0 };
+	tOlder.wYear = 2026;
+	tOlder.wMonth = 10;
+	tOlder.wDay = 2;
+	tOlder.wHour = 9;
+	tOlder.wMinute = 0;
+	tOlder.wSecond = 0;
+	Transaction::addTransaction(Transaction::DEPOSIT, 200000, ACCOUNT_ID_INVALID, pChecking->getId(), ACCOUNT_ID_INVALID, L"Employer", L"Paycheck", &tOlder);
+
+	g_transactionImporter.addMapping(L"HEB*", L"HEB", pEnv->getId());
+
+	unsigned int checkingId = pChecking->getId();
+	unsigned int cardId = pCard->getId();
+	unsigned int groupId = pGroup->getId();
+	unsigned int envId = pEnv->getId();
+
+	const char* xmlFile = "test_full.xml";
+	EXPECT_EQ(ERROR_SUCCESS, serialize(topItems, xmlFile));
+
+	deleteAllAccounts();
+	clearTransactionsAndMappings();
+
+	std::vector<AccountBase*> loadedItems;
+	EXPECT_EQ(ERROR_SUCCESS, deserialize(xmlFile, loadedItems));
+	DeleteFileA(xmlFile);
+
+	ASSERT_EQ(3u, loadedItems.size());
+
+	Account* pLoadedChecking = dynamic_cast<Account*>(AccountBase::lookupById(checkingId));
+	ASSERT_NE(nullptr, pLoadedChecking);
+	EXPECT_EQ(std::wstring(L"Checking"), pLoadedChecking->getName());
+	EXPECT_EQ(123456, pLoadedChecking->getBalance());
+	EXPECT_TRUE(pLoadedChecking->getContributesToBudget());
+	EXPECT_FALSE(pLoadedChecking->getHidden());
+	EXPECT_EQ(0, Utils::compareDates(lastImport, pLoadedChecking->getLastImportDate()));
+	EXPECT_EQ(10, pLoadedChecking->getLastImportDate().wHour);
+	EXPECT_EQ(30, pLoadedChecking->getLastImportDate().wMinute);
+	EXPECT_EQ(45, pLoadedChecking->getLastImportDate().wSecond);
+
+	Account* pLoadedCard = dynamic_cast<Account*>(AccountBase::lookupById(cardId));
+	ASSERT_NE(nullptr, pLoadedCard);
+	EXPECT_TRUE(pLoadedCard->isCCAccount());
+	EXPECT_FALSE(pLoadedCard->getContributesToBudget());
+	EXPECT_TRUE(pLoadedCard->getHidden());
+
+	AccountGroup* pLoadedGroup = dynamic_cast<AccountGroup*>(AccountBase::lookupById(groupId));
+	ASSERT_NE(nullptr, pLoadedGroup);
+	EXPECT_EQ(50000, pLoadedGroup->getExpenseLimit());
+	EXPECT_TRUE(pLoadedGroup->getReadOnly());
+
+	AccountEnvelope* pLoadedEnv = dynamic_cast<AccountEnvelope*>(AccountBase::lookupById(envId));
+	ASSERT_NE(nullptr, pLoadedEnv);
+	EXPECT_EQ(40000, pLoadedEnv->getBalance());
+	EXPECT_EQ(60000, pLoadedEnv->getBudgeted());
+	EXPECT_EQ(100000, pLoadedEnv->getSavingsGoal());
+	EXPECT_EQ(std::wstring(L"HEB"), pLoadedEnv->getDefaultTransactionPayee());
+	EXPECT_EQ(-12500, pLoadedEnv->getDefaultTransactionAmount());
+	EXPECT_EQ(pLoadedChecking, pLoadedEnv->getDefaultTransactionPayFromAccount());
+	EXPECT_EQ(pLoadedCard, pLoadedEnv->getDefaultTransactionPayToAccount());
+	EXPECT_EQ(0, Utils::compareDates(created, pLoadedEnv->getCreatedDate()));
+
+	AccountEnvelope* pLoadedCCEnv = dynamic_cast<AccountEnvelope*>(AccountBase::lookupById(ACCOUNT_ID_PAY_CC));
+	ASSERT_NE(nullptr, pLoadedCCEnv);
+	EXPECT_EQ(2500, pLoadedCCEnv->getBalance());
+
+	auto txns = Transaction::getAllTransactions();
+	ASSERT_EQ(2u, txns.size());
+	// Sorted oldest-first
+	EXPECT_EQ(Transaction::DEPOSIT, txns[0]->getType());
+	EXPECT_EQ(200000, txns[0]->getAmount());
+	EXPECT_EQ(Transaction::EXPENSE, txns[1]->getType());
+	EXPECT_EQ(-4567, txns[1]->getAmount());
+	EXPECT_EQ(14, txns[1]->getTimestamp().wHour);
+	EXPECT_EQ(5, txns[1]->getTimestamp().wMinute);
+	EXPECT_EQ(9, txns[1]->getTimestamp().wSecond);
+
+	auto map = g_transactionImporter.map();
+	ASSERT_EQ(1u, map.size());
+	auto itr = map.find(L"HEB*");
+	ASSERT_NE(map.end(), itr);
+	EXPECT_EQ(std::wstring(L"HEB"), itr->second._payee);
+	EXPECT_EQ(envId, itr->second._envelopeId);
+
+	deleteAllAccounts();
+	clearTransactionsAndMappings();
+}
 
 TEST(TestString, TestGlobMatchs) {
 	EXPECT_TRUE(Utils::isGlobMatch(L"LoWeS.Com", L"lo*"));

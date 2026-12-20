@@ -58,9 +58,7 @@ int Transaction::serialize(tinyxml2::XMLElement* pParent)
 	WideCharToMultiByte(CP_UTF8, 0, _description.c_str(), -1, szBuff, 1024, nullptr, nullptr);
 	pElement->SetAttribute("description", szBuff);
 
-	char szTimestamp[1024] = { 0 };
-	snprintf(szTimestamp, 1024, "%02d-%02d-%04d %02d:%02d:%02d", _timestamp.wMonth, _timestamp.wDay, _timestamp.wYear, _timestamp.wHour, _timestamp.wMinute, _timestamp.wSecond);
-	pElement->SetAttribute("transactionTime", szTimestamp);
+	pElement->SetAttribute("transactionTime", Utils::serializeTimestamp(_timestamp).c_str());
 
 	pElement->SetAttribute("amount", _amount);
 	pElement->SetAttribute("type", (int)_type);
@@ -85,13 +83,17 @@ int Transaction::deserialize(tinyxml2::XMLElement* pRoot)
 			pTransaction->QueryIntAttribute("accountTo", &toAccountId);
 
 
-			const char* szPayee, * szDescription;
+			const char* szPayee = nullptr, * szDescription = nullptr;
 			wchar_t szPayeeW[1024] = { 0 }, szDescriptionW[1024] = { 0 };
 			pTransaction->QueryStringAttribute("payee", &szPayee);
 			pTransaction->QueryStringAttribute("description", &szDescription);
 
-			MultiByteToWideChar(CP_UTF8, 0, szPayee, -1, szPayeeW, 1024);
-			MultiByteToWideChar(CP_UTF8, 0, szDescription, -1, szDescriptionW, 1024);
+			if (szPayee) {
+				MultiByteToWideChar(CP_UTF8, 0, szPayee, -1, szPayeeW, 1024);
+			}
+			if (szDescription) {
+				MultiByteToWideChar(CP_UTF8, 0, szDescription, -1, szDescriptionW, 1024);
+			}
 
 			uint64_t timestamp = 0;
 			SYSTEMTIME st = { 0 };
@@ -106,32 +108,7 @@ int Transaction::deserialize(tinyxml2::XMLElement* pRoot)
 				const char* szTimestamp = nullptr;
 				pTransaction->QueryStringAttribute("transactionTime", &szTimestamp);
 				if (szTimestamp) {
-					st.wMonth = atoi(szTimestamp);
-
-					szTimestamp = strchr(szTimestamp, '-');
-					if (szTimestamp) {
-						st.wDay = atoi(++szTimestamp);
-					}
-
-					szTimestamp = szTimestamp ? strchr(szTimestamp, '-') : nullptr;
-					if (szTimestamp) {
-						st.wYear = atoi(++szTimestamp);
-					}
-
-					szTimestamp = szTimestamp ? strchr(szTimestamp, ' ') : nullptr;
-					if (szTimestamp) {
-						st.wHour = atoi(++szTimestamp);
-					}
-
-					szTimestamp = szTimestamp ? strchr(szTimestamp, ':') : nullptr;
-					if (szTimestamp) {
-						st.wMinute = atoi(++szTimestamp);
-					}
-
-					szTimestamp = szTimestamp ? strchr(szTimestamp, ':') : nullptr;
-					if (szTimestamp) {
-						st.wSecond = atoi(++szTimestamp);
-					}
+					Utils::deserializeTimestamp(szTimestamp, st);
 				}
 			}
 
@@ -146,6 +123,8 @@ int Transaction::deserialize(tinyxml2::XMLElement* pRoot)
 			pTransaction = pTransaction->NextSiblingElement("transaction");
 		}
 	}
+
+	Transaction::sortAllTransactions();
 
 	return ERROR_SUCCESS;
 
