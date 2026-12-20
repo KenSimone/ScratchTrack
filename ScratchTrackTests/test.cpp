@@ -4,6 +4,7 @@
 #include "TransactionImporter.h"
 #include "Utils.h"
 #include <vector>
+#include <thread>
 
 TransactionImporter g_transactionImporter;
 
@@ -572,6 +573,45 @@ TEST(TestSerialization, TestXmlRoundTripFull) {
 	ASSERT_NE(map.end(), itr);
 	EXPECT_EQ(std::wstring(L"HEB"), itr->second._payee);
 	EXPECT_EQ(envId, itr->second._envelopeId);
+
+	deleteAllAccounts();
+	clearTransactionsAndMappings();
+}
+
+TEST(TestSerialization, TestSerializeRetriesOnSharingViolation) {
+	deleteAllAccounts();
+	clearTransactionsAndMappings();
+
+	const char* xmlFile = "test_retry.xml";
+	Account* pAcct = new Account;
+	pAcct->setName(L"Checking");
+	pAcct->addBalance(1000);
+	std::vector<AccountBase*> items = { pAcct };
+
+	ASSERT_EQ(ERROR_SUCCESS, serialize(items, xmlFile));
+
+	// Simulate a cloud sync client holding the file open without FILE_SHARE_DELETE
+	HANDLE hLock = CreateFileA(xmlFile, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	ASSERT_NE(INVALID_HANDLE_VALUE, hLock);
+
+	std::thread releaser([hLock]() {
+		Sleep(150);
+		CloseHandle(hLock);
+	});
+
+	pAcct->addBalance(500);
+	int saveResult = serialize(items, xmlFile);
+	releaser.join();
+
+	EXPECT_EQ(ERROR_SUCCESS, saveResult);
+
+	deleteAllAccounts();
+	std::vector<AccountBase*> loaded;
+	ASSERT_EQ(ERROR_SUCCESS, deserialize(xmlFile, loaded));
+	DeleteFileA(xmlFile);
+
+	ASSERT_EQ(1u, loaded.size());
+	EXPECT_EQ(1500, loaded[0]->getBalance());
 
 	deleteAllAccounts();
 	clearTransactionsAndMappings();

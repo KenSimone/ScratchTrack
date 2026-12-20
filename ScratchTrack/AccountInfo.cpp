@@ -79,6 +79,14 @@ int AccountBase::serialize(tinyxml2::XMLElement* pParent, tinyxml2::XMLElement**
 	return ret;
 }
 
+static bool isRetryableSaveError(DWORD err)
+{
+	return err == ERROR_SHARING_VIOLATION ||
+		err == ERROR_LOCK_VIOLATION ||
+		err == ERROR_ACCESS_DENIED ||
+		err == ERROR_USER_MAPPED_FILE;
+}
+
 int serialize(std::vector<AccountBase*>& topLevelItems, const char* szFilename)
 {
 	tinyxml2::XMLDocument doc;
@@ -110,25 +118,49 @@ int serialize(std::vector<AccountBase*>& topLevelItems, const char* szFilename)
 	std::string tempFilename(szFilename);
 	tempFilename += ".tmp";
 
+	// Short exponential backoff (~1.55s total) to ride out transient cloud-drive sync locks
+	static const DWORD retryDelaysMs[] = { 50, 100, 200, 400, 800 };
+	static const size_t maxRetries = sizeof(retryDelaysMs) / sizeof(retryDelaysMs[0]);
+
 	Utils::doBackups();
 	Utils::monitorDataFileForChanges(true);
-	tinyxml2::XMLError saveErr = doc.SaveFile(tempFilename.c_str());
-	if (saveErr == tinyxml2::XML_SUCCESS) {
-		if (!MoveFileExA(tempFilename.c_str(), szFilename, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+
+	int result = ERROR_SUCCESS;
+
+	tinyxml2::XMLError saveErr = tinyxml2::XML_SUCCESS;
+	for (size_t attempt = 0; ; attempt++) {
+		saveErr = doc.SaveFile(tempFilename.c_str());
+		if (saveErr == tinyxml2::XML_SUCCESS) {
+			break;
+		}
+		if (saveErr != tinyxml2::XML_ERROR_FILE_COULD_NOT_BE_OPENED || attempt >= maxRetries) {
+			result = (int)saveErr;
+			break;
+		}
+		Sleep(retryDelaysMs[attempt]);
+	}
+
+	if (result == ERROR_SUCCESS) {
+		for (size_t attempt = 0; ; attempt++) {
+			if (MoveFileExA(tempFilename.c_str(), szFilename, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+				break;
+			}
 			DWORD moveErr = GetLastError();
-			DeleteFileA(tempFilename.c_str());
-			Utils::monitorDataFileForChanges(false);
-			return (int)moveErr;
+			if (!isRetryableSaveError(moveErr) || attempt >= maxRetries) {
+				result = (int)moveErr;
+				break;
+			}
+			Sleep(retryDelaysMs[attempt]);
 		}
 	}
-	else {
+
+	if (result != ERROR_SUCCESS) {
 		DeleteFileA(tempFilename.c_str());
-		Utils::monitorDataFileForChanges(false);
-		return (int)saveErr;
 	}
+
 	Utils::monitorDataFileForChanges(false);
 
-	return ERROR_SUCCESS;
+	return result;
 }
 
 int AccountBase::initItemFromXmlElement(tinyxml2::XMLElement* pAccount)

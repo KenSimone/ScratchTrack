@@ -725,7 +725,7 @@ void Utils::doBackups()
 	}
 	backupPath += "\\";
 
-	static const size_t BACKUP_DEPTH = 10;
+	static const size_t BACKUP_DEPTH = 3;
 	for (size_t i = BACKUP_DEPTH; i > 0; i--)
 	{
 		char curIndex[4] = { 0 }, prevIndex[4] = { 0 };
